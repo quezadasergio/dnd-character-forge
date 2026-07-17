@@ -1,3 +1,9 @@
+import type { AbilityId } from "@/lib/dnd5e/data";
+import { skillIds } from "@/lib/dnd5e/data";
+
+export type SkillProficiencies = Record<string, boolean>;
+export type SavingThrowProficiencies = Record<AbilityId, boolean>;
+
 export type CharacterDraft = {
   name: string;
   raceId: string;
@@ -16,6 +22,9 @@ export type CharacterDraft = {
     wisdom: number;
     charisma: number;
   };
+  skillProficiencies: SkillProficiencies;
+  skillExpertise: SkillProficiencies;
+  savingThrowProficiencies: SavingThrowProficiencies;
   hitPointsMax: number;
   armorClass: number;
   speed: number;
@@ -31,6 +40,21 @@ export type CharacterDraft = {
   bonds: string;
   flaws: string;
 };
+
+function emptySkillFlags(): SkillProficiencies {
+  return Object.fromEntries(skillIds.map((id) => [id, false]));
+}
+
+function emptySavingThrows(): SavingThrowProficiencies {
+  return {
+    strength: false,
+    dexterity: false,
+    constitution: false,
+    intelligence: false,
+    wisdom: false,
+    charisma: false,
+  };
+}
 
 export const emptyCharacterDraft = (): CharacterDraft => ({
   name: "",
@@ -50,6 +74,9 @@ export const emptyCharacterDraft = (): CharacterDraft => ({
     wisdom: 10,
     charisma: 10,
   },
+  skillProficiencies: emptySkillFlags(),
+  skillExpertise: emptySkillFlags(),
+  savingThrowProficiencies: emptySavingThrows(),
   hitPointsMax: 0,
   armorClass: 10,
   speed: 30,

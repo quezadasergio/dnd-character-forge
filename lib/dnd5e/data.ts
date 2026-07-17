@@ -251,6 +251,65 @@ export const abilityScores = [
   { id: "charisma", es: "Carisma", en: "Charisma", abbr: { es: "CAR", en: "CHA" } },
 ] as const;
 
+export type AbilityId = (typeof abilityScores)[number]["id"];
+
+export type SkillDefinition = LocalizedName & {
+  abilityId: AbilityId;
+};
+
+/** Skills linked to each ability score (PHB / SRD). Constitution has none. */
+export const skills: SkillDefinition[] = [
+  { id: "athletics", es: "Atletismo", en: "Athletics", abilityId: "strength" },
+  { id: "acrobatics", es: "Acrobacias", en: "Acrobatics", abilityId: "dexterity" },
+  {
+    id: "sleight-of-hand",
+    es: "Juego de manos",
+    en: "Sleight of Hand",
+    abilityId: "dexterity",
+  },
+  { id: "stealth", es: "Sigilo", en: "Stealth", abilityId: "dexterity" },
+  { id: "arcana", es: "Arcano", en: "Arcana", abilityId: "intelligence" },
+  { id: "history", es: "Historia", en: "History", abilityId: "intelligence" },
+  {
+    id: "investigation",
+    es: "Investigación",
+    en: "Investigation",
+    abilityId: "intelligence",
+  },
+  { id: "nature", es: "Naturaleza", en: "Nature", abilityId: "intelligence" },
+  { id: "religion", es: "Religión", en: "Religion", abilityId: "intelligence" },
+  {
+    id: "animal-handling",
+    es: "Trato con animales",
+    en: "Animal Handling",
+    abilityId: "wisdom",
+  },
+  { id: "insight", es: "Perspicacia", en: "Insight", abilityId: "wisdom" },
+  { id: "medicine", es: "Medicina", en: "Medicine", abilityId: "wisdom" },
+  { id: "perception", es: "Percepción", en: "Perception", abilityId: "wisdom" },
+  { id: "survival", es: "Supervivencia", en: "Survival", abilityId: "wisdom" },
+  { id: "deception", es: "Engaño", en: "Deception", abilityId: "charisma" },
+  {
+    id: "intimidation",
+    es: "Intimidación",
+    en: "Intimidation",
+    abilityId: "charisma",
+  },
+  {
+    id: "performance",
+    es: "Interpretación",
+    en: "Performance",
+    abilityId: "charisma",
+  },
+  { id: "persuasion", es: "Persuasión", en: "Persuasion", abilityId: "charisma" },
+];
+
+export const skillIds = skills.map((skill) => skill.id);
+
+export function skillsForAbility(abilityId: AbilityId): SkillDefinition[] {
+  return skills.filter((skill) => skill.abilityId === abilityId);
+}
+
 export function labelOf(item: LocalizedName, locale: Locale): string {
   return item[locale];
 }
@@ -261,4 +320,31 @@ export function proficiencyBonus(level: number): number {
 
 export function abilityModifier(score: number): number {
   return Math.floor((score - 10) / 2);
+}
+
+export function formatSigned(value: number): string {
+  return value >= 0 ? `+${value}` : `${value}`;
+}
+
+/** skill bonus = ability modifier + proficiency (or 2× with expertise) */
+export function skillBonus(
+  abilityScore: number,
+  level: number,
+  proficient: boolean,
+  expertise = false,
+): number {
+  const mod = abilityModifier(abilityScore);
+  if (!proficient) return mod;
+  const bonus = proficiencyBonus(level);
+  return mod + (expertise ? bonus * 2 : bonus);
+}
+
+/** saving throw = ability modifier + proficiency if proficient */
+export function savingThrowBonus(
+  abilityScore: number,
+  level: number,
+  proficient: boolean,
+): number {
+  const mod = abilityModifier(abilityScore);
+  return proficient ? mod + proficiencyBonus(level) : mod;
 }
