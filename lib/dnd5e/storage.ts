@@ -1,12 +1,30 @@
+import { abilityScores, skillIds } from "@/lib/dnd5e/data";
 import {
   emptyCharacterDraft,
   type CharacterDraft,
+  type SavingThrowProficiencies,
+  type SkillProficiencies,
 } from "@/lib/dnd5e/types";
 
 export const CHARACTER_STORAGE_KEY = "ddcf-character-draft";
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseFlagMap(
+  raw: unknown,
+  keys: string[],
+  fallback: Record<string, boolean>,
+): Record<string, boolean> {
+  const source = isPlainObject(raw) ? raw : {};
+  const result: Record<string, boolean> = { ...fallback };
+  for (const key of keys) {
+    if (typeof source[key] === "boolean") {
+      result[key] = source[key];
+    }
+  }
+  return result;
 }
 
 export function parseCharacterDraft(raw: unknown): CharacterDraft | null {
@@ -60,6 +78,21 @@ export function parseCharacterDraft(raw: unknown): CharacterDraft | null {
           ? abilitiesRaw.charisma
           : base.abilities.charisma,
     },
+    skillProficiencies: parseFlagMap(
+      raw.skillProficiencies,
+      skillIds,
+      base.skillProficiencies,
+    ) as SkillProficiencies,
+    skillExpertise: parseFlagMap(
+      raw.skillExpertise,
+      skillIds,
+      base.skillExpertise,
+    ) as SkillProficiencies,
+    savingThrowProficiencies: parseFlagMap(
+      raw.savingThrowProficiencies,
+      abilityScores.map((ability) => ability.id),
+      base.savingThrowProficiencies,
+    ) as SavingThrowProficiencies,
     hitPointsMax:
       typeof raw.hitPointsMax === "number"
         ? raw.hitPointsMax

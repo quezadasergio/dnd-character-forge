@@ -7,10 +7,18 @@ import {
   alignments,
   backgrounds,
   classes,
+  formatSigned,
   labelOf,
   proficiencyBonus,
   races,
+  savingThrowBonus,
+  skillBonus,
+  skillsForAbility,
 } from "@/lib/dnd5e/data";
+import {
+  getRacialAbilityBonuses,
+  getTotalAbilityScore,
+} from "@/lib/dnd5e/modifiers";
 import type { CharacterDraft } from "@/lib/dnd5e/types";
 
 function findLabel(
@@ -24,8 +32,7 @@ function findLabel(
 }
 
 function formatMod(score: number): string {
-  const mod = abilityModifier(score);
-  return mod >= 0 ? `+${mod}` : `${mod}`;
+  return formatSigned(abilityModifier(score));
 }
 
 export function downloadCharacterPdf(
@@ -125,13 +132,51 @@ export function downloadCharacterPdf(
   line(t.proficiencyBonus, `+${proficiencyBonus(draft.level)}`);
 
   heading(t.sectionAbilities);
+  const racial = getRacialAbilityBonuses(draft.raceId, draft.subraceId);
   for (const ability of abilityScores) {
-    const score =
-      draft.abilities[ability.id as keyof CharacterDraft["abilities"]];
+    const base = draft.abilities[ability.id];
+    const bonusRacial = racial[ability.id];
+    const total = base + bonusRacial;
     line(
       `${ability[locale]} (${ability.abbr[locale]})`,
-      `${score} (${t.modifier} ${formatMod(score)})`,
+      `${base} ${formatSigned(bonusRacial)} racial = ${total} (${t.modifier} ${formatMod(total)})`,
     );
+  }
+
+  heading(t.sectionSavingThrows);
+  for (const ability of abilityScores) {
+    const score = getTotalAbilityScore(draft, ability.id);
+    const proficient = !!draft.savingThrowProficiencies[ability.id];
+    const total = savingThrowBonus(score, draft.level, proficient);
+    line(
+      ability[locale],
+      `${formatSigned(total)}${proficient ? ` (${t.proficient})` : ""}`,
+    );
+  }
+
+  heading(t.sectionSkills);
+  for (const ability of abilityScores) {
+    const linked = skillsForAbility(ability.id);
+    if (linked.length === 0) {
+      line(ability[locale], t.noSkillsForAbility);
+      continue;
+    }
+    for (const skill of linked) {
+      const score = getTotalAbilityScore(draft, skill.abilityId);
+      const proficient = !!draft.skillProficiencies[skill.id];
+      const expertise = !!draft.skillExpertise[skill.id];
+      const total = skillBonus(score, draft.level, proficient, expertise);
+      const flags = [
+        proficient ? t.proficient : null,
+        expertise ? t.expertise : null,
+      ]
+        .filter(Boolean)
+        .join(", ");
+      line(
+        `${labelOf(skill, locale)} (${ability.abbr[locale]})`,
+        `${formatSigned(total)}${flags ? ` [${flags}]` : ""}`,
+      );
+    }
   }
 
   heading(t.sectionCombat);

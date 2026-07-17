@@ -9,10 +9,27 @@ import {
   alignments,
   backgrounds,
   classes,
+  formatSigned,
   labelOf,
   proficiencyBonus,
   races,
+  savingThrowBonus,
+  skillBonus,
+  skillsForAbility,
+  type AbilityId,
 } from "@/lib/dnd5e/data";
+import {
+  applyFixedRacialSkills,
+  buildSavingThrowsForClass,
+  getAncestryNotes,
+  getClassSkillHint,
+  getRacialAbilityBonuses,
+  getRaceSpeed,
+  getSubclassNotes,
+  getTotalAbilityScore,
+  isClassSkillOption,
+  suggestedHitPoints,
+} from "@/lib/dnd5e/modifiers";
 import { downloadCharacterPdf } from "@/lib/dnd5e/pdf";
 import {
   loadCharacterDraft,
@@ -51,14 +68,68 @@ export default function CharacterForm() {
     [draft.classId],
   );
 
+  const racialBonuses = useMemo(
+    () => getRacialAbilityBonuses(draft.raceId, draft.subraceId),
+    [draft.raceId, draft.subraceId],
+  );
+
+  const ancestryNotes = useMemo(
+    () => getAncestryNotes(draft.raceId, draft.subraceId, locale),
+    [draft.raceId, draft.subraceId, locale],
+  );
+
+  const classSkillHint = useMemo(
+    () => getClassSkillHint(draft.classId, locale),
+    [draft.classId, locale],
+  );
+
+  const subclassNote = useMemo(
+    () => getSubclassNotes(draft.subclassId, locale),
+    [draft.subclassId, locale],
+  );
+
+  const suggestedHp = useMemo(() => {
+    if (!draft.classId) return null;
+    return suggestedHitPoints(
+      draft.classId,
+      getTotalAbilityScore(draft, "constitution"),
+      draft.level,
+    );
+  }, [draft]);
+
   const bonus = proficiencyBonus(draft.level);
+
+  function syncDerivedStats(
+    next: CharacterDraft,
+    options?: { refreshHp?: boolean },
+  ): CharacterDraft {
+    const dexTotal = getTotalAbilityScore(next, "dexterity");
+    const conTotal = getTotalAbilityScore(next, "constitution");
+    return {
+      ...next,
+      speed: next.raceId
+        ? getRaceSpeed(next.raceId, next.subraceId)
+        : next.speed,
+      initiative: abilityModifier(dexTotal),
+      hitPointsMax:
+        options?.refreshHp && next.classId
+          ? suggestedHitPoints(next.classId, conTotal, next.level)
+          : next.hitPointsMax,
+    };
+  }
 
   function updateField<K extends keyof CharacterDraft>(
     key: K,
     value: CharacterDraft[K],
   ) {
     setStatus("idle");
-    setDraft((prev) => ({ ...prev, [key]: value }));
+    setDraft((prev) => {
+      const next = { ...prev, [key]: value };
+      if (key === "level") {
+        return syncDerivedStats(next, { refreshHp: Boolean(next.classId) });
+      }
+      return next;
+    });
   }
 
   function updateAbility(
@@ -66,31 +137,112 @@ export default function CharacterForm() {
     value: number,
   ) {
     setStatus("idle");
+    setDraft((prev) =>
+      syncDerivedStats({
+        ...prev,
+        abilities: {
+          ...prev.abilities,
+          [key]: value,
+        },
+      }),
+    );
+  }
+
+  function toggleSkillProficiency(skillId: string) {
+    setStatus("idle");
+    setDraft((prev) => {
+      const proficient = !prev.skillProficiencies[skillId];
+      return {
+        ...prev,
+        skillProficiencies: {
+          ...prev.skillProficiencies,
+          [skillId]: proficient,
+        },
+        skillExpertise: {
+          ...prev.skillExpertise,
+          [skillId]: proficient ? prev.skillExpertise[skillId] : false,
+        },
+      };
+    });
+  }
+
+  function toggleSkillExpertise(skillId: string) {
+    setStatus("idle");
+    setDraft((prev) => {
+      const expertise = !prev.skillExpertise[skillId];
+      return {
+        ...prev,
+        skillExpertise: {
+          ...prev.skillExpertise,
+          [skillId]: expertise,
+        },
+        skillProficiencies: {
+          ...prev.skillProficiencies,
+          [skillId]: expertise ? true : prev.skillProficiencies[skillId],
+        },
+      };
+    });
+  }
+
+  function toggleSavingThrow(abilityId: AbilityId) {
+    setStatus("idle");
     setDraft((prev) => ({
       ...prev,
-      abilities: {
-        ...prev.abilities,
-        [key]: value,
+      savingThrowProficiencies: {
+        ...prev.savingThrowProficiencies,
+        [abilityId]: !prev.savingThrowProficiencies[abilityId],
       },
     }));
   }
 
   function handleRaceChange(raceId: string) {
     setStatus("idle");
-    setDraft((prev) => ({
-      ...prev,
-      raceId,
-      subraceId: "",
-    }));
+    setDraft((prev) =>
+      syncDerivedStats({
+        ...prev,
+        raceId,
+        subraceId: "",
+        skillProficiencies: applyFixedRacialSkills(
+          prev.skillProficiencies,
+          raceId,
+          "",
+          prev.raceId,
+          prev.subraceId,
+        ),
+      }),
+    );
+  }
+
+  function handleSubraceChange(subraceId: string) {
+    setStatus("idle");
+    setDraft((prev) =>
+      syncDerivedStats({
+        ...prev,
+        subraceId,
+        skillProficiencies: applyFixedRacialSkills(
+          prev.skillProficiencies,
+          prev.raceId,
+          subraceId,
+          prev.raceId,
+          prev.subraceId,
+        ),
+      }),
+    );
   }
 
   function handleClassChange(classId: string) {
     setStatus("idle");
-    setDraft((prev) => ({
-      ...prev,
-      classId,
-      subclassId: "",
-    }));
+    setDraft((prev) =>
+      syncDerivedStats(
+        {
+          ...prev,
+          classId,
+          subclassId: "",
+          savingThrowProficiencies: buildSavingThrowsForClass(classId),
+        },
+        { refreshHp: true },
+      ),
+    );
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -105,12 +257,18 @@ export default function CharacterForm() {
       setStatus("missing");
       return;
     }
-    setDraft(loaded);
+    setDraft(syncDerivedStats(loaded));
     setStatus("loaded");
   }
 
   function handleExportPdf() {
     downloadCharacterPdf(draft, locale);
+  }
+
+  function applySuggestedHp() {
+    if (suggestedHp == null) return;
+    setStatus("idle");
+    setDraft((prev) => ({ ...prev, hitPointsMax: suggestedHp }));
   }
 
   const statusMessage =
@@ -200,7 +358,7 @@ export default function CharacterForm() {
                 <select
                   id="subrace"
                   value={draft.subraceId}
-                  onChange={(e) => updateField("subraceId", e.target.value)}
+                  onChange={(e) => handleSubraceChange(e.target.value)}
                   disabled={!selectedRace || selectedRace.subraces.length === 0}
                   className={`${fieldClass} disabled:cursor-not-allowed disabled:bg-black/5`}
                 >
@@ -316,6 +474,7 @@ export default function CharacterForm() {
                     </option>
                   ))}
                 </select>
+                <p className="mt-1 text-xs text-black/50">{t.alignmentNote}</p>
               </div>
 
               <div>
@@ -340,19 +499,38 @@ export default function CharacterForm() {
                 </p>
               </div>
             </div>
+
+            {(ancestryNotes.length > 0 || classSkillHint || subclassNote) && (
+              <div className="mt-4 space-y-2 rounded-lg border border-[#03AACD]/20 bg-[#03AACD]/5 px-4 py-3 text-sm text-black/75">
+                {ancestryNotes.length > 0 ? (
+                  <div>
+                    <p className="mb-1 font-bold text-[#337DD1]">
+                      {t.ancestryNotesTitle}
+                    </p>
+                    <ul className="list-disc space-y-1 pl-5">
+                      {ancestryNotes.map((note) => (
+                        <li key={note}>{note}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                {classSkillHint ? <p>{classSkillHint}</p> : null}
+                {subclassNote ? <p>{subclassNote}</p> : null}
+              </div>
+            )}
           </section>
 
           <section className={sectionClass} style={{ animationDelay: "80ms" }}>
-            <h2 className="mb-4 text-lg font-black text-[#C60A04]">
+            <h2 className="mb-2 text-lg font-black text-[#C60A04]">
               {t.sectionAbilities}
             </h2>
+            <p className="mb-4 text-sm text-black/60">{t.abilitiesBaseHint}</p>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
               {abilityScores.map((ability) => {
-                const score =
-                  draft.abilities[
-                    ability.id as keyof CharacterDraft["abilities"]
-                  ];
-                const mod = abilityModifier(score);
+                const base = draft.abilities[ability.id];
+                const racial = racialBonuses[ability.id];
+                const total = base + racial;
+                const mod = abilityModifier(total);
                 return (
                   <div
                     key={ability.id}
@@ -369,18 +547,145 @@ export default function CharacterForm() {
                       type="number"
                       min={1}
                       max={30}
-                      value={score}
+                      value={base}
                       onChange={(e) =>
-                        updateAbility(
-                          ability.id as keyof CharacterDraft["abilities"],
-                          Number(e.target.value) || 0,
-                        )
+                        updateAbility(ability.id, Number(e.target.value) || 0)
                       }
                       className={`${fieldClass} text-center text-lg font-black`}
                     />
-                    <p className="mt-2 text-sm font-bold text-black/70">
-                      {t.modifier} {mod >= 0 ? `+${mod}` : mod}
+                    <p className="mt-2 text-xs font-bold text-[#02B9CC]">
+                      {t.racialBonus} {formatSigned(racial)}
                     </p>
+                    <p className="text-sm font-black text-black">
+                      {t.totalScore} {total}
+                    </p>
+                    <p className="text-sm font-bold text-black/70">
+                      {t.modifier} {formatSigned(mod)}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className={sectionClass} style={{ animationDelay: "100ms" }}>
+            <h2 className="mb-2 text-lg font-black text-[#C60A04]">
+              {t.sectionSavingThrows}
+            </h2>
+            <p className="mb-4 text-sm text-black/60">{t.savingThrowsHint}</p>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {abilityScores.map((ability) => {
+                const score = getTotalAbilityScore(draft, ability.id);
+                const proficient = draft.savingThrowProficiencies[ability.id];
+                const total = savingThrowBonus(score, draft.level, proficient);
+                return (
+                  <label
+                    key={`save-${ability.id}`}
+                    className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[#03AACD]/25 bg-white px-3 py-2.5"
+                  >
+                    <span className="flex items-center gap-2 text-sm font-bold text-black/80">
+                      <input
+                        type="checkbox"
+                        checked={proficient}
+                        onChange={() => toggleSavingThrow(ability.id)}
+                        className="size-4 accent-[#C60A04]"
+                      />
+                      {ability[locale]}
+                    </span>
+                    <span className="font-black text-[#337DD1]">
+                      {formatSigned(total)}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className={sectionClass} style={{ animationDelay: "110ms" }}>
+            <h2 className="mb-2 text-lg font-black text-[#C60A04]">
+              {t.sectionSkills}
+            </h2>
+            <p className="mb-4 text-sm text-black/60">{t.skillsHint}</p>
+            <div className="grid gap-4 lg:grid-cols-2">
+              {abilityScores.map((ability) => {
+                const linked = skillsForAbility(ability.id);
+                return (
+                  <div
+                    key={`skills-${ability.id}`}
+                    className="rounded-lg border border-[#337DD1]/15 bg-gradient-to-b from-white to-[#E0DD8E]/15 p-4"
+                  >
+                    <h3 className="mb-3 text-sm font-black uppercase tracking-wide text-[#337DD1]">
+                      {ability[locale]} ({ability.abbr[locale]})
+                    </h3>
+                    {linked.length === 0 ? (
+                      <p className="text-sm text-black/50">
+                        {t.noSkillsForAbility}
+                      </p>
+                    ) : (
+                      <ul className="flex flex-col gap-2">
+                        {linked.map((skill) => {
+                          const score = getTotalAbilityScore(
+                            draft,
+                            skill.abilityId,
+                          );
+                          const proficient =
+                            !!draft.skillProficiencies[skill.id];
+                          const expertise = !!draft.skillExpertise[skill.id];
+                          const total = skillBonus(
+                            score,
+                            draft.level,
+                            proficient,
+                            expertise,
+                          );
+                          const classOption = isClassSkillOption(
+                            draft.classId,
+                            skill.id,
+                          );
+                          return (
+                            <li
+                              key={skill.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-black/5 bg-white/80 px-2.5 py-2"
+                            >
+                              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
+                                <label className="flex items-center gap-1.5 text-xs font-bold text-black/70">
+                                  <input
+                                    type="checkbox"
+                                    checked={proficient}
+                                    onChange={() =>
+                                      toggleSkillProficiency(skill.id)
+                                    }
+                                    className="size-3.5 accent-[#C60A04]"
+                                  />
+                                  {t.proficient}
+                                </label>
+                                <label className="flex items-center gap-1.5 text-xs font-bold text-black/70">
+                                  <input
+                                    type="checkbox"
+                                    checked={expertise}
+                                    onChange={() =>
+                                      toggleSkillExpertise(skill.id)
+                                    }
+                                    className="size-3.5 accent-[#03AACD]"
+                                  />
+                                  {t.expertise}
+                                </label>
+                                <span className="text-sm font-bold text-black">
+                                  {labelOf(skill, locale)}
+                                  {classOption ? (
+                                    <span className="ml-2 text-[10px] font-bold uppercase tracking-wide text-[#337DD1]">
+                                      {t.classSkillOption}
+                                    </span>
+                                  ) : null}
+                                </span>
+                              </div>
+                              <span className="font-black text-[#C60A04]">
+                                {formatSigned(total)}
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
                   </div>
                 );
               })}
@@ -406,6 +711,20 @@ export default function CharacterForm() {
                   }
                   className={fieldClass}
                 />
+                {suggestedHp != null ? (
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-black/55">
+                    <span>
+                      {t.autoHpHint}: {suggestedHp}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={applySuggestedHp}
+                      className="font-bold text-[#337DD1] underline underline-offset-2 hover:text-[#C60A04]"
+                    >
+                      {t.applySuggestedHp}
+                    </button>
+                  </div>
+                ) : null}
               </div>
               <div>
                 <label htmlFor="ac" className={labelClass}>
@@ -430,11 +749,9 @@ export default function CharacterForm() {
                   id="speed"
                   type="number"
                   min={0}
+                  readOnly
                   value={draft.speed}
-                  onChange={(e) =>
-                    updateField("speed", Number(e.target.value) || 0)
-                  }
-                  className={fieldClass}
+                  className={`${fieldClass} bg-black/5`}
                 />
               </div>
               <div>
@@ -444,12 +761,12 @@ export default function CharacterForm() {
                 <input
                   id="initiative"
                   type="number"
+                  readOnly
                   value={draft.initiative}
-                  onChange={(e) =>
-                    updateField("initiative", Number(e.target.value) || 0)
-                  }
-                  className={fieldClass}
+                  className={`${fieldClass} bg-black/5`}
+                  title={t.initiativeAuto}
                 />
+                <p className="mt-1 text-xs text-black/50">{t.initiativeAuto}</p>
               </div>
             </div>
           </section>
